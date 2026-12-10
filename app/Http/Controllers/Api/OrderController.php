@@ -16,7 +16,8 @@ class OrderController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'contact' => ['required', 'email'],
+            'contact' => ['required', 'email', 'max:255'],
+            'payment_method' => ['required', 'in:bank_transfer,card'],
             'delivery_method' => ['required', 'in:ship,pickup'],
             'country' => ['required', 'string', 'max:100'],
             'first_name' => ['required', 'string', 'max:100'],
@@ -27,53 +28,75 @@ class OrderController extends Controller
             'postal_code' => ['required', 'string', 'max:30'],
             'phone' => ['required', 'string', 'max:40'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.id' => ['nullable', 'integer'],
-            'items.*.name' => ['required', 'string', 'max:255'],
+            'items.*.id' => ['required', 'integer'],
             'items.*.size' => ['nullable', 'string', 'max:100'],
             'items.*.color' => ['nullable', 'string', 'max:100'],
-            'items.*.image' => ['nullable', 'string', 'max:2048'],
-            'items.*.free_delivery' => ['nullable', 'boolean'],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
-            'items.*.price' => ['required', 'numeric', 'min:0'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:99'],
         ]);
 
-        $items = $validated['items'];
-        $subtotal = collect($items)->sum(fn ($item) => (float) $item['price'] * (int) $item['quantity']);
-
-        $isFreeDeliveryItem = count($items) === 1 && !empty($items[0]['free_delivery']);
-        $baseShipping = ($subtotal > 5000 || $isFreeDeliveryItem) ? 0 : 450;
-        $shippingCost = $validated['delivery_method'] === 'ship' ? $baseShipping : 0;
-        $total = $subtotal + $shippingCost;
-
-        $order = DB::transaction(function () use ($request, $validated, $items, $subtotal, $shippingCost, $total) {
-            $stockAdjustments = collect($items)
-                ->filter(fn ($item) => !empty($item['id']))
+        $order = DB::transaction(function () use ($request, $validated) {
+            $quantities = collect($validated['items'])
                 ->groupBy('id')
                 ->map(fn ($group) => $group->sum(fn ($item) => (int) $item['quantity']));
 
-            $itemModels = collect();
-            if ($stockAdjustments->isNotEmpty()) {
-                $itemModels = Item::whereIn('id', $stockAdjustments->keys())
-                    ->lockForUpdate()
-                    ->get()
-                    ->keyBy('id');
+            $products = Item::whereIn('id', $quantities->keys())
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
 
-                foreach ($stockAdjustments as $itemId => $orderedQty) {
-                    $product = $itemModels->get((int) $itemId);
+            foreach ($quantities as $itemId => $quantity) {
+                $product = $products->get((int) $itemId);
 
-                    if (!$product) {
-                        throw ValidationException::withMessages([
-                            'items' => ['One or more selected items no longer exist. Please refresh and try again.'],
-                        ]);
-                    }
+                if (! $product) {
+                    throw ValidationException::withMessages([
+                        'items' => ['One or more selected items no longer exist. Please refresh and try again.'],
+                    ]);
+                }
 
-                    if ((int) $product->stock_items < (int) $orderedQty) {
-                        throw ValidationException::withMessages([
-                            'items' => ["Insufficient stock for {$product->name}. Only {$product->stock_items} left."],
-                        ]);
-                    }
+                if ((int) $product->stock_items < $quantity) {
+                    throw ValidationException::withMessages([
+                        'items' => ["Insufficient stock for {$product->name}. Only {$product->stock_items} left."],
+                    ]);
                 }
             }
+
+            $orderItems = collect($validated['items'])->map(function ($item) use ($products) {
+                $product = $products->get((int) $item['id']);
+                if ($product->prize === null) {
+                    throw ValidationException::withMessages([
+                        'items' => ["{$product->name} does not have a valid price."],
+                    ]);
+                }
+
+                $price = $product->is_on_offer && $product->discounted_price !== null
+                    ? (float) $product->discounted_price
+                    : (float) $product->prize;
+
+                if ($price < 0) {
+                    throw ValidationException::withMessages([
+                        'items' => ["{$product->name} does not have a valid price."],
+                    ]);
+                }
+
+                return [
+                    'product' => $product,
+                    'item_id' => $product->id,
+                    'name' => $product->name,
+                    'size' => $item['size'] ?? null,
+                    'color' => $item['color'] ?? null,
+                    'image' => $product->image ? asset('storage/' . $product->image) : null,
+                    'free_delivery' => (bool) $product->free_delivery,
+                    'quantity' => (int) $item['quantity'],
+                    'unit_price' => $price,
+                    'line_total' => round($price * (int) $item['quantity'], 2),
+                ];
+            });
+
+            $subtotal = round($orderItems->sum('line_total'), 2);
+            $isFreeDeliveryItem = $orderItems->count() === 1 && $orderItems->first()['free_delivery'];
+            $baseShipping = ($subtotal > 5000 || $isFreeDeliveryItem) ? 0 : 450;
+            $shippingCost = $validated['delivery_method'] === 'ship' ? $baseShipping : 0;
+            $paymentMethod = $validated['payment_method'];
 
             $order = Order::create([
                 'order_number' => $this->generateOrderNumber(),
@@ -90,34 +113,20 @@ class OrderController extends Controller
                 'phone' => $validated['phone'],
                 'subtotal' => $subtotal,
                 'shipping_cost' => $shippingCost,
-                'total' => $total,
-                'status' => 'confirmed',
+                'total' => $subtotal + $shippingCost,
+                'status' => $paymentMethod === 'card' ? 'pending' : 'confirmed',
+                'payment_method' => $paymentMethod,
+                'payment_status' => 'pending',
             ]);
 
-            foreach ($items as $item) {
-                $qty = (int) $item['quantity'];
-                $price = (float) $item['price'];
-
-                $order->items()->create([
-                    'item_id' => $item['id'] ?? null,
-                    'name' => $item['name'],
-                    'size' => $item['size'] ?? null,
-                    'color' => $item['color'] ?? null,
-                    'image' => $item['image'] ?? null,
-                    'free_delivery' => (bool) ($item['free_delivery'] ?? false),
-                    'quantity' => $qty,
-                    'unit_price' => $price,
-                    'line_total' => $qty * $price,
-                ]);
+            foreach ($orderItems as $item) {
+                $order->items()->create(collect($item)->except('product')->all());
             }
 
-            foreach ($stockAdjustments as $itemId => $orderedQty) {
-                $product = $itemModels->get((int) $itemId);
-                if (!$product) {
-                    continue;
-                }
-
-                $newStock = max(0, (int) $product->stock_items - (int) $orderedQty);
+            // Reserve stock for both payment methods while the order is pending or awaiting transfer.
+            foreach ($quantities as $itemId => $quantity) {
+                $product = $products->get((int) $itemId);
+                $newStock = (int) $product->stock_items - (int) $quantity;
                 $product->stock_items = $newStock;
                 $product->availability = $newStock > 0;
                 $product->save();
@@ -128,12 +137,17 @@ class OrderController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Order confirmed and saved successfully.',
+            'message' => $order->payment_method === 'card'
+                ? 'Order created and awaiting card payment.'
+                : 'Order confirmed and saved successfully.',
             'data' => [
                 'id' => $order->id,
                 'order_number' => $order->order_number,
                 'status' => $order->status,
-                'total' => $order->total,
+                'payment_status' => $order->payment_status,
+                'subtotal' => (float) $order->subtotal,
+                'shipping_cost' => (float) $order->shipping_cost,
+                'total' => (float) $order->total,
             ],
         ], 201);
     }

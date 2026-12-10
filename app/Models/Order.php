@@ -26,6 +26,10 @@ class Order extends Model
         'shipping_cost',
         'total',
         'status',
+        'payment_method',
+        'payment_status',
+        'transaction_id',
+        'payment_reference',
     ];
 
     public function items()

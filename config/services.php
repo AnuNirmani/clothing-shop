@@ -31,4 +31,12 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    'mastercard' => [
+        'base_url' => env('MPGS_BASE_URL', 'https://cbcmpgs.gateway.mastercard.com'),
+        'api_version' => env('MPGS_API_VERSION', '100'),
+        'merchant_id' => env('MPGS_MERCHANT_ID'),
+        'api_password' => env('MPGS_API_PASSWORD'),
+        'currency' => env('MPGS_CURRENCY', 'LKR'),
+    ],
+
 ];

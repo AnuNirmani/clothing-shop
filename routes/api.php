@@ -46,4 +46,12 @@ Route::middleware('api')->group(function () {
     // Orders API
     Route::post('/orders', [App\Http\Controllers\Api\OrderController::class, 'store']);
     Route::get('/orders/by-email', [App\Http\Controllers\Api\OrderController::class, 'getByEmail']);
+
+    // Mastercard Hosted Checkout API
+    Route::post('/payments/mastercard/session', [App\Http\Controllers\Api\MastercardPaymentController::class, 'initiate'])
+        ->middleware('throttle:10,1');
+    Route::post('/payments/mastercard/verify', [App\Http\Controllers\Api\MastercardPaymentController::class, 'verify'])
+        ->middleware('throttle:20,1');
+    Route::post('/payments/mastercard/cancel-unstarted', [App\Http\Controllers\Api\MastercardPaymentController::class, 'cancelUnstarted'])
+        ->middleware('throttle:10,1');
 });

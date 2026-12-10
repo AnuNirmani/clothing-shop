@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { getCountries, getCountryCallingCode } from 'libphonenumber-js/min';
@@ -8,6 +8,37 @@ import PhoneInput from 'react-phone-input-2';
 import 'react-phone-input-2/lib/style.css';
 
 countries.registerLocale(enLocale);
+
+const MPGS_PENDING_PAYMENT_KEY = 'clothing_shop_mpgs_pending_payment';
+
+const loadMpgsCheckout = (gatewayUrl, apiVersion) => {
+    if (window.Checkout) return Promise.resolve(window.Checkout);
+    if (window.__clothingShopMpgsScriptPromise) return window.__clothingShopMpgsScriptPromise;
+
+    window.__clothingShopMpgsScriptPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = `${gatewayUrl.replace(/\/$/, '')}/checkout/version/${encodeURIComponent(apiVersion)}/checkout.js`;
+        script.async = true;
+        script.dataset.mpgsCheckout = 'true';
+        script.setAttribute('data-complete', 'clothingShopMpgsComplete');
+        script.setAttribute('data-cancel', 'clothingShopMpgsCancel');
+        script.setAttribute('data-error', 'clothingShopMpgsError');
+        script.onload = () => {
+            if (window.Checkout) resolve(window.Checkout);
+            else {
+                delete window.__clothingShopMpgsScriptPromise;
+                reject(new Error('Mastercard checkout did not load.'));
+            }
+        };
+        script.onerror = () => {
+            delete window.__clothingShopMpgsScriptPromise;
+            reject(new Error('Unable to load Mastercard checkout.'));
+        };
+        document.head.appendChild(script);
+    });
+
+    return window.__clothingShopMpgsScriptPromise;
+};
 
 const toFlagEmoji = (countryCode) => {
     if (!countryCode || countryCode.length !== 2) return '🏳️';
@@ -21,6 +52,7 @@ const CheckoutPage = () => {
     const { cartItems, getCartTotal, clearCart } = useCart();
 
     const [deliveryMethod, setDeliveryMethod] = useState('ship');
+    const [paymentMethod, setPaymentMethod] = useState('bank_transfer');
 
     const subtotal = getCartTotal();
     const isFreeDeliveryItem = cartItems.length === 1 && cartItems[0].free_delivery;
@@ -57,6 +89,68 @@ const CheckoutPage = () => {
     const [storesLoading, setStoresLoading] = useState(false);
     const [bankAccounts, setBankAccounts] = useState([]);
     const [bankAccountsLoading, setBankAccountsLoading] = useState(false);
+    const [cardPaymentPending, setCardPaymentPending] = useState(false);
+
+    const verifyCardPayment = useCallback(async (pendingOrderNumber, pendingEmail) => {
+        try {
+            const response = await fetch('/api/payments/mastercard/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ order_number: pendingOrderNumber, email: pendingEmail }),
+            });
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || 'Unable to verify the card payment yet.');
+            }
+
+            const status = result.data?.payment_status;
+            setOrderNumber(pendingOrderNumber);
+
+            if (status === 'paid') {
+                sessionStorage.removeItem(MPGS_PENDING_PAYMENT_KEY);
+                setCardPaymentPending(false);
+                setErrors({});
+                setOrderPlaced(true);
+                clearCart();
+            } else if (status === 'failed') {
+                sessionStorage.removeItem(MPGS_PENDING_PAYMENT_KEY);
+                setCardPaymentPending(false);
+                setErrors({ general: 'The card payment was not completed. Your cart is still available; you can try again.' });
+            } else if (status === 'review') {
+                setCardPaymentPending(true);
+                setErrors({ general: 'The gateway captured a payment that needs manual review. Please contact the store before trying again.' });
+            } else {
+                setCardPaymentPending(true);
+                setErrors({ general: 'Payment is still processing. Please wait a moment and check again before trying another payment.' });
+            }
+
+            return status;
+        } catch (error) {
+            setCardPaymentPending(true);
+            setErrors({ general: error.message || 'Unable to verify the card payment yet. Please check again shortly.' });
+            return 'pending';
+        }
+    }, [clearCart]);
+
+    const paymentReturnHandled = useRef(false);
+    useEffect(() => {
+        if (paymentReturnHandled.current) return;
+        paymentReturnHandled.current = true;
+        const pendingJson = sessionStorage.getItem(MPGS_PENDING_PAYMENT_KEY);
+        if (!pendingJson) return;
+
+        try {
+            const pendingPayment = JSON.parse(pendingJson);
+            if (pendingPayment.order_number && pendingPayment.email) {
+                setCardPaymentPending(true);
+                setOrderNumber(pendingPayment.order_number);
+                verifyCardPayment(pendingPayment.order_number, pendingPayment.email);
+            }
+        } catch (error) {
+            sessionStorage.removeItem(MPGS_PENDING_PAYMENT_KEY);
+        }
+    }, [verifyCardPayment]);
 
     useEffect(() => {
         const fetchStores = async () => {
@@ -181,6 +275,11 @@ const CheckoutPage = () => {
     const handlePayNow = async (e) => {
         e.preventDefault();
 
+        if (cardPaymentPending) {
+            setErrors({ general: 'Please wait for the current card payment status before starting another order.' });
+            return;
+        }
+
         const newErrors = {};
 
         if (cartItems.length === 0) {
@@ -225,6 +324,7 @@ const CheckoutPage = () => {
 
         const payload = {
             contact,
+            payment_method: paymentMethod,
             delivery_method: deliveryMethod,
             pickup_location: deliveryMethod === 'pickup' ? selectedStore : null,
             country: selectedCountry?.name || country,
@@ -236,14 +336,10 @@ const CheckoutPage = () => {
             postal_code: postalCode,
             phone: phoneWithCode.startsWith('+') ? phoneWithCode : `+${phoneWithCode}`,
             items: cartItems.map((item) => ({
-                id: item.id ?? null,
-                name: item.name,
+                id: item.id,
                 size: item.size ?? null,
                 color: item.color ?? null,
-                image: item.image ?? null,
-                free_delivery: !!item.free_delivery,
                 quantity: item.quantity,
-                price: item.price,
             })),
         };
 
@@ -267,12 +363,63 @@ const CheckoutPage = () => {
                 return;
             }
 
-            setOrderNumber(data?.data?.order_number || '');
-            setOrderPlaced(true);
-            clearCart();
+            const createdOrderNumber = data?.data?.order_number || '';
+            setOrderNumber(createdOrderNumber);
+
+            if (paymentMethod === 'card') {
+                const pendingPayment = { order_number: createdOrderNumber, email: contact.trim() };
+                sessionStorage.setItem(MPGS_PENDING_PAYMENT_KEY, JSON.stringify(pendingPayment));
+                setCardPaymentPending(true);
+
+                let sessionResponse;
+                let sessionData;
+                try {
+                    sessionResponse = await fetch('/api/payments/mastercard/session', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        body: JSON.stringify(pendingPayment),
+                    });
+                    sessionData = await sessionResponse.json();
+                } catch (error) {
+                    await fetch('/api/payments/mastercard/cancel-unstarted', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        body: JSON.stringify(pendingPayment),
+                    }).catch(() => {});
+                    sessionStorage.removeItem(MPGS_PENDING_PAYMENT_KEY);
+                    setCardPaymentPending(false);
+                    throw new Error('Unable to contact the payment service. Please try again.');
+                }
+
+                if (!sessionResponse.ok || !sessionData.success) {
+                    await fetch('/api/payments/mastercard/cancel-unstarted', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        body: JSON.stringify(pendingPayment),
+                    }).catch(() => {});
+                    sessionStorage.removeItem(MPGS_PENDING_PAYMENT_KEY);
+                    setCardPaymentPending(false);
+                    setErrors({ general: sessionData?.message || 'Unable to start card payment. Please try again.' });
+                    return;
+                }
+
+                window.clothingShopMpgsComplete = () => verifyCardPayment(pendingPayment.order_number, pendingPayment.email);
+                window.clothingShopMpgsCancel = () => verifyCardPayment(pendingPayment.order_number, pendingPayment.email);
+                window.clothingShopMpgsError = () => {
+                    setErrors({ general: 'The payment window reported an error. Checking the payment status now.' });
+                    verifyCardPayment(pendingPayment.order_number, pendingPayment.email);
+                };
+
+                const checkout = await loadMpgsCheckout(sessionData.data.gateway_url, sessionData.data.api_version);
+                checkout.configure({ session: { id: sessionData.data.session_id } });
+                checkout.showLightbox();
+            } else {
+                setOrderPlaced(true);
+                clearCart();
+            }
         } catch (error) {
             console.error('Order confirmation failed:', error);
-            setErrors({ general: 'Network error while confirming order. Please try again.' });
+            setErrors({ general: error.message || 'Network error while confirming order. Please try again.' });
         } finally {
             setIsPlacingOrder(false);
         }
@@ -1093,8 +1240,40 @@ const CheckoutPage = () => {
                                 )}
                             </div>
 
+                            {/* Payment method */}
+                            <div className="section-card">
+                                <h3 className="section-title">Payment method</h3>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                    <button
+                                        type="button"
+                                        className={`payment-option ${paymentMethod === 'card' ? 'active' : ''}`}
+                                        onClick={() => setPaymentMethod('card')}
+                                        aria-pressed={paymentMethod === 'card'}
+                                    >
+                                        <span className={`radio-dot ${paymentMethod === 'card' ? 'checked' : ''}`} />
+                                        <span style={{ flex: 1 }}>
+                                            <strong style={{ display: 'block', color: '#111827', fontSize: '14px' }}>Credit or debit card</strong>
+                                            <span style={{ display: 'block', color: '#6b7280', fontSize: '12px', marginTop: '3px' }}>Secure payment through Mastercard</span>
+                                        </span>
+                                        <span aria-hidden="true" style={{ color: '#374151', fontWeight: 700 }}>VISA · MC</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={`payment-option ${paymentMethod === 'bank_transfer' ? 'active' : ''}`}
+                                        onClick={() => setPaymentMethod('bank_transfer')}
+                                        aria-pressed={paymentMethod === 'bank_transfer'}
+                                    >
+                                        <span className={`radio-dot ${paymentMethod === 'bank_transfer' ? 'checked' : ''}`} />
+                                        <span>
+                                            <strong style={{ display: 'block', color: '#111827', fontSize: '14px' }}>Bank transfer</strong>
+                                            <span style={{ display: 'block', color: '#6b7280', fontSize: '12px', marginTop: '3px' }}>Transfer to one of our bank accounts</span>
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+
                             {/* Bank Accounts */}
-                            {bankAccounts.length > 0 && (
+                            {paymentMethod === 'bank_transfer' && bankAccounts.length > 0 && (
                                 <div className="section-card">
                                     <h3 className="section-title">Bank Transfer Details</h3>
                                     <p style={{ fontSize: '13px', color: '#6b7280', marginBottom: '16px' }}>
@@ -1141,18 +1320,22 @@ const CheckoutPage = () => {
                             )}
 
                             {/* Pay Now Button */}
-                            <button type="submit" id="pay-now-btn" className="pay-btn" disabled={isPlacingOrder}>
+                            <button type="submit" id="pay-now-btn" className="pay-btn" disabled={isPlacingOrder || cardPaymentPending}>
                                 {isPlacingOrder ? (
                                     <>
                                         <div className="loader" />
-                                        Confirming order...
+                                        {paymentMethod === 'card' ? 'Starting secure payment...' : 'Confirming order...'}
                                     </>
                                 ) : (
                                     <>
                                         <svg width="20" height="20" fill="none" stroke="white" strokeWidth="2" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H2v7h7V5zm13 0h-7v7h7V5zM9 16H2v3h7v-3zm13 0h-7v3h7v-3z" />
                                         </svg>
-                                        Confirm {deliveryMethod === 'pickup' ? 'pickup' : 'delivery'} order
+                                        {cardPaymentPending
+                                            ? 'Checking card payment...'
+                                            : paymentMethod === 'card'
+                                                ? 'Continue to secure card payment'
+                                                : `Confirm ${deliveryMethod === 'pickup' ? 'pickup' : 'delivery'} order`}
                                     </>
                                 )}
                             </button>
@@ -1160,6 +1343,24 @@ const CheckoutPage = () => {
                                 <p style={{ marginTop: '10px', color: '#dc2626', fontSize: '13px', fontWeight: 500 }}>
                                     {errors.general}
                                 </p>
+                            )}
+                            {cardPaymentPending && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        try {
+                                            const pendingPayment = JSON.parse(sessionStorage.getItem(MPGS_PENDING_PAYMENT_KEY) || '{}');
+                                            if (pendingPayment.order_number && pendingPayment.email) {
+                                                verifyCardPayment(pendingPayment.order_number, pendingPayment.email);
+                                            }
+                                        } catch (error) {
+                                            setErrors({ general: 'Unable to read the pending payment details. Please contact the store.' });
+                                        }
+                                    }}
+                                    style={{ width: '100%', marginTop: '10px', padding: '10px', border: '1px solid #d1d5db', borderRadius: '8px', background: 'white', color: '#374151', cursor: 'pointer' }}
+                                >
+                                    Check payment status
+                                </button>
                             )}
 
                             {/* Footer links */}

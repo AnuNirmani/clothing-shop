@@ -22,5 +22,8 @@ node_modules/
 /migrations
 /seeders
 /database/migrations
+!/database/migrations/
+/database/migrations/*
+!/database/migrations/2026_11_18_000004_add_payment_fields_to_orders_table.php
 /database/seeders
 /.vite
