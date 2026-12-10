@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\OrderConfirmationMail;
 use App\Models\Item;
 use App\Models\Order;
 use App\Services\MastercardGateway;
@@ -11,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -70,6 +72,9 @@ class MastercardPaymentController extends Controller
                 'interaction' => [
                     'operation' => 'PURCHASE',
                     'returnUrl' => $returnUrl,
+                    'merchant' => [
+                        'name' => (string) config('app.name', 'Clothing Shop'),
+                    ],
                 ],
                 'order' => [
                     'id' => $gatewayOrderId,
@@ -158,7 +163,7 @@ class MastercardPaymentController extends Controller
             ], 502);
         }
 
-        $gatewayOrderDetails = $gatewayOrder['order'] ?? [];
+        $gatewayOrderDetails = $gatewayOrder['order'] ?? $gatewayOrder;
         $capturedAmount = $gatewayOrderDetails['totalCapturedAmount'] ?? null;
         $expectedAmount = number_format((float) $order->total, 2, '.', '');
         $actualAmount = is_numeric($capturedAmount) ? number_format((float) $capturedAmount, 2, '.', '') : null;
@@ -169,14 +174,34 @@ class MastercardPaymentController extends Controller
         if ($isPaid) {
             $transactionId = $this->latestTransactionId($gatewayOrder['transaction'] ?? []);
 
-            DB::transaction(function () use ($order, $transactionId) {
+            $newlyConfirmed = DB::transaction(function () use ($order, $transactionId) {
                 $lockedOrder = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+                if ($lockedOrder->payment_status === 'paid' && $lockedOrder->status === 'confirmed') {
+                    return false;
+                }
+
                 $lockedOrder->forceFill([
                     'payment_status' => 'paid',
                     'transaction_id' => $transactionId,
                     'status' => 'confirmed',
                 ])->save();
+
+                return true;
             });
+
+            if ($newlyConfirmed) {
+                try {
+                    $order->refresh()->load('items');
+                    Mail::to($order->contact_email)->send(new OrderConfirmationMail($order));
+                } catch (Throwable $exception) {
+                    Log::error('Order confirmation email could not be sent.', [
+                        'order_number' => $order->order_number,
+                        'exception' => get_class($exception),
+                        'message' => $exception->getMessage(),
+                    ]);
+                }
+            }
         } elseif (($gatewayOrderDetails['status'] ?? null) === 'CAPTURED') {
             // A captured payment with a different amount/currency needs manual reconciliation.
             $order->forceFill(['payment_status' => 'review', 'status' => 'payment_review'])->save();

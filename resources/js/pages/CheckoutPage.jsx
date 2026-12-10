@@ -17,7 +17,8 @@ const loadMpgsCheckout = (gatewayUrl, apiVersion) => {
 
     window.__clothingShopMpgsScriptPromise = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = `${gatewayUrl.replace(/\/$/, '')}/checkout/version/${encodeURIComponent(apiVersion)}/checkout.js`;
+        // API v100 uses the static Checkout library (the old /checkout/version/N/checkout.js + showLightbox() is gone).
+        script.src = `${gatewayUrl.replace(/\/$/, '')}/static/checkout/checkout.min.js`;
         script.async = true;
         script.dataset.mpgsCheckout = 'true';
         script.setAttribute('data-complete', 'clothingShopMpgsComplete');
@@ -410,9 +411,18 @@ const CheckoutPage = () => {
                     verifyCardPayment(pendingPayment.order_number, pendingPayment.email);
                 };
 
-                const checkout = await loadMpgsCheckout(sessionData.data.gateway_url, sessionData.data.api_version);
-                checkout.configure({ session: { id: sessionData.data.session_id } });
-                checkout.showLightbox();
+                try {
+                    const checkout = await loadMpgsCheckout(sessionData.data.gateway_url, sessionData.data.api_version);
+                    checkout.configure({ session: { id: sessionData.data.session_id } });
+                    // Redirects to the Mastercard hosted page; the gateway sends the shopper back to
+                    // interaction.returnUrl (/checkout?payment=return...), where the pending payment is verified.
+                    checkout.showPaymentPage();
+                } catch (checkoutError) {
+                    console.error('Mastercard checkout could not be opened:', checkoutError);
+                    sessionStorage.removeItem(MPGS_PENDING_PAYMENT_KEY);
+                    setCardPaymentPending(false);
+                    setErrors({ general: 'The secure payment page could not be opened. Please try again or choose bank transfer.' });
+                }
             } else {
                 setOrderPlaced(true);
                 clearCart();
