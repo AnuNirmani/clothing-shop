@@ -278,7 +278,7 @@ class ItemController extends Controller
     {
         $item = Item::where('id', $id)
             ->where('availability', true)
-            ->with(['category', 'offerCategory', 'type', 'colors', 'photos', 'material', 'size', 'sizeLabels', 'classifications'])
+            ->with(['category', 'offerCategory', 'type', 'colors', 'photos', 'material', 'size', 'sizeLabels', 'classifications', 'optionImages'])
             ->first();
 
         if (!$item) {
@@ -315,7 +315,10 @@ class ItemController extends Controller
             'availability' => $item->availability,
             'material' => $item->material?->name,
             'size' => $item->size?->name,
-            'size_options' => $item->sizeLabels->pluck('size_label')->all(),
+            'size_options' => array_values(array_unique(array_filter(array_merge(
+                $item->sizeLabels->pluck('size_label')->all(),
+                [$item->size?->name]
+            )))),
             'size_label' => $item->sizeLabels->first()?->size_label,
             'is_gift_card' => $item->is_gift_card,
             'gift_card_validity_months' => $item->gift_card_validity_months,
@@ -324,9 +327,18 @@ class ItemController extends Controller
             'offer_start_date' => $item->offer_start_date,
             'offer_end_date' => $item->offer_end_date,
             'colors' => $item->colors->map(fn($color) => [
+                'id' => $color->id,
                 'name' => $color->name,
                 'hex' => $color->hex_code
             ]),
+            'color_images' => $item->optionImages->where('option_type', 'color')->map(fn($image) => [
+                'color_id' => (int) $image->option_value,
+                'image' => asset('storage/' . $image->image_path),
+            ])->values(),
+            'size_images' => $item->optionImages->where('option_type', 'size')->map(fn($image) => [
+                'size' => $image->option_value,
+                'image' => asset('storage/' . $image->image_path),
+            ])->values(),
             'classifications' => $item->classifications->map(fn($c) => $c->name),
             'photos' => $item->photos->map(fn($photo) => [
                 'url' => asset('storage/' . $photo->photo_path)

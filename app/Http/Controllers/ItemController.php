@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Item;
 use App\Models\ItemPhoto;
+use App\Models\ItemOptionImage;
 use App\Models\OfferCategory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -171,6 +172,7 @@ class ItemController extends Controller
 
         $item = Item::createItem($validated);
         $item->sizeLabels()->createMany(array_map(fn ($label) => ['size_label' => $label], $sizeLabels));
+        $this->saveOptionImages($request, $item);
 
         // Sync classifications (pivot)
         $item->classifications()->sync($validated['classifications'] ?? []);
@@ -308,6 +310,7 @@ class ItemController extends Controller
         $item = Item::updateItem($id, $validated);
         $item->sizeLabels()->delete();
         $item->sizeLabels()->createMany(array_map(fn ($label) => ['size_label' => $label], $sizeLabels));
+        $this->saveOptionImages($request, $item);
 
         // Sync classifications (pivot)
         $item->classifications()->sync($validated['classifications'] ?? []);
@@ -350,5 +353,44 @@ class ItemController extends Controller
     {
         Item::deleteItem($id);
         return redirect()->route('items.index')->with('success', 'Item deleted successfully!');
+    }
+
+    private function saveOptionImages(Request $request, Item $item): void
+    {
+        $item->refresh()->load(['colors', 'size', 'sizeLabels']);
+        $validOptions = [
+            'color' => $item->colors->pluck('id')->map(fn ($id) => (string) $id)->all(),
+            'size' => $item->sizeLabels->pluck('size_label')->all(),
+        ];
+        if ($item->size) {
+            $validOptions['size'][] = $item->size->name;
+        }
+
+        foreach ($item->optionImages as $existing) {
+            if (!isset($validOptions[$existing->option_type]) || !in_array((string) $existing->option_value, $validOptions[$existing->option_type], true)) {
+                Storage::disk('public')->delete($existing->image_path);
+                $existing->delete();
+            }
+        }
+
+        foreach (['color' => 'color_images', 'size' => 'size_images'] as $type => $field) {
+            foreach ((array) $request->file($field, []) as $encodedValue => $file) {
+                $value = $type === 'size' ? rawurldecode((string) $encodedValue) : (string) $encodedValue;
+                if (!$file || !$file->isValid() || !in_array($file->getMimeType(), ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true) || $file->getSize() > 2 * 1024 * 1024 || !in_array($value, $validOptions[$type], true)) {
+                    continue;
+                }
+
+                $optionImage = ItemOptionImage::firstOrNew([
+                    'item_id' => $item->id,
+                    'option_type' => $type,
+                    'option_value' => $value,
+                ]);
+                if ($optionImage->exists && $optionImage->image_path) {
+                    Storage::disk('public')->delete($optionImage->image_path);
+                }
+                $optionImage->image_path = $file->store('items/options', 'public');
+                $optionImage->save();
+            }
+        }
     }
 }

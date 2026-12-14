@@ -13,6 +13,7 @@ const ItemDetailPage = () => {
     const [isHovering, setIsHovering] = useState(false);
     const [selectedColor, setSelectedColor] = useState(null);
     const [selectedSize, setSelectedSize] = useState(null);
+    const [lastChangedOption, setLastChangedOption] = useState(null);
     const [quantity, setQuantity] = useState(1);
     const [showSizeChart, setShowSizeChart] = useState(false);
     const [addedToCart, setAddedToCart] = useState(false);
@@ -72,6 +73,19 @@ const ItemDetailPage = () => {
         setQuantity((q) => Math.min(q, availableStock));
     }, [availableStock]);
 
+    useEffect(() => {
+        if (!item) return;
+        const selectedColorRecord = item.colors?.find((color) => color.name === selectedColor);
+        const colorImage = item.color_images?.find((image) => String(image.color_id) === String(selectedColorRecord?.id));
+        const sizeImage = item.size_images?.find((image) => image.size === selectedSize);
+        if (!lastChangedOption) {
+            setActivePhoto(item.image);
+            return;
+        }
+        const preferredImage = lastChangedOption === 'size' ? sizeImage?.image : colorImage?.image;
+        setActivePhoto(preferredImage || sizeImage?.image || colorImage?.image || item.image);
+    }, [item, selectedColor, selectedSize, lastChangedOption]);
+
     const addToCart = () => {
         if (!item) return;
 
@@ -83,6 +97,9 @@ const ItemDetailPage = () => {
 
         const colorToUse = selectedColor || 'NULL';
         const sizeToUse = selectedSize || 'NULL';
+        const selectedColorRecord = item.colors?.find((color) => color.name === selectedColor);
+        const selectedColorImage = item.color_images?.find((image) => String(image.color_id) === String(selectedColorRecord?.id));
+        const selectedSizeImage = item.size_images?.find((image) => image.size === selectedSize);
         // Reset error states
         setStockError(false);
 
@@ -98,7 +115,8 @@ const ItemDetailPage = () => {
             id: item.id,
             name: item.name,
             price: item.is_on_offer && item.discounted_price ? item.discounted_price : item.prize,
-            image: item.image,
+            image: (lastChangedOption === 'size' ? selectedSizeImage?.image : lastChangedOption === 'color' ? selectedColorImage?.image : null)
+                || selectedSizeImage?.image || selectedColorImage?.image || item.image,
             color: colorToUse,
             size: sizeToUse,
             quantity: quantity,
@@ -265,7 +283,7 @@ const ItemDetailPage = () => {
                                         {item.colors.map((color, idx) => (
                                             <button
                                                 key={idx}
-                                                onClick={() => setSelectedColor(color.name)}
+                                                onClick={() => { setSelectedColor(color.name); setLastChangedOption('color'); }}
                                                 className={`w-8 h-8 rounded border-2 transition-all ${selectedColor === color.name
                                                     ? 'border-gray-900 ring-1 ring-gray-900'
                                                     : 'border-transparent'
@@ -302,6 +320,7 @@ const ItemDetailPage = () => {
                                             type="button"
                                             onClick={() => {
                                                 setSelectedSize(size.value);
+                                                setLastChangedOption('size');
                                                 setQuantity(1);
                                                 setStockError(false);
                                                 setAddedToCart(false);

@@ -69,7 +69,7 @@ const CheckoutPage = () => {
 
     const [contact, setContact] = useState('');
     const [emailOffers, setEmailOffers] = useState(true);
-    const [country, setCountry] = useState('');
+    const [country, setCountry] = useState('LK');
     const [countrySearch, setCountrySearch] = useState('');
     const [isCountryOpen, setIsCountryOpen] = useState(false);
     const [firstName, setFirstName] = useState('');
@@ -213,13 +213,7 @@ const CheckoutPage = () => {
 
     useEffect(() => {
         if (country) return;
-
-        const locale = navigator.language || navigator.languages?.[0] || '';
-        const match = locale.match(/-([A-Za-z]{2})$/);
-        const detectedCode = match?.[1]?.toUpperCase();
-        const exists = countryOptions.some((option) => option.code === detectedCode);
-
-        setCountry(exists ? detectedCode : 'LK');
+        setCountry('LK');
     }, [country, countryOptions]);
 
     useEffect(() => {

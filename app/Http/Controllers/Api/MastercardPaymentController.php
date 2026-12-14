@@ -80,7 +80,7 @@ class MastercardPaymentController extends Controller
                     'id' => $gatewayOrderId,
                     'amount' => number_format((float) $order->total, 2, '.', ''),
                     'currency' => $currency,
-                    'description' => 'Clothing shop order ' . $order->order_number,
+                    'description' => (string) config('app.name', 'Aura Edit') . ' order ' . $order->order_number,
                 ],
             ]);
         } catch (Throwable $exception) {

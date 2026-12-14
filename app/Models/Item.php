@@ -130,6 +130,11 @@ class Item extends Model
         return $this->hasMany(ItemPhoto::class)->orderBy('id', 'asc');
     }
 
+    public function optionImages()
+    {
+        return $this->hasMany(ItemOptionImage::class);
+    }
+
     // Singular aliases kept for backward compatibility
     public function classification()
     {
@@ -163,7 +168,7 @@ class Item extends Model
      */
     public static function getItemById($id)
     {
-        return self::with(['type', 'category', 'offerCategory', 'classifications', 'colors', 'sizeLabels', 'photos'])
+        return self::with(['type', 'category', 'offerCategory', 'classifications', 'colors', 'sizeLabels', 'photos', 'optionImages'])
             ->findOrFail($id);
     }
 
