@@ -389,10 +389,10 @@
                                         <span style="width:6px;height:6px;border-radius:50%;background:#a78bfa;display:inline-block;"></span>
                                         <span style="font-size:10px;font-weight:700;color:white;letter-spacing:0.1em;text-transform:uppercase;">Main Image</span>
                                     </div>
-                                    @if($item->photos && $item->photos->count() > 0)
+                                    @if($item->photos->count() + $item->optionImages->count() > 0)
                                     {{-- Photo count badge --}}
                                     <div style="position:absolute;top:14px;right:14px;background:rgba(17,24,39,0.55);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:4px 10px;">
-                                        <span style="font-size:10px;font-weight:700;color:white;letter-spacing:0.08em;">+{{ $item->photos->count() }} photos</span>
+                                        <span style="font-size:10px;font-weight:700;color:white;letter-spacing:0.08em;">{{ $item->photos->count() + $item->optionImages->count() }} more images</span>
                                     </div>
                                     @endif
                                 </div>
@@ -407,10 +407,10 @@
                         </div>
 
                         {{-- Additional thumbnails --}}
-                        @if($item->photos && $item->photos->count() > 0)
+                        @if($item->photos->count() > 0 || $item->optionImages->count() > 0)
                         <div>
-                            <span class="field-label" style="margin-bottom:10px;">Additional Photos</span>
-                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:10px;">
+                            <span class="field-label" style="margin-bottom:10px;">All Product Images</span>
+                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:12px;">
                                 {{-- Main image thumbnail --}}
                                 @if($item->image)
                                 <button type="button" class="thumb-btn active" id="thumb-main"
@@ -422,6 +422,13 @@
                                 <button type="button" class="thumb-btn"
                                         onclick="changeMainImage('{{ Storage::url($photo->photo_path) }}?v={{ $item->updated_at?->timestamp ?? time() }}', this)">
                                     <img src="{{ Storage::url($photo->photo_path) }}?v={{ $item->updated_at?->timestamp ?? time() }}" alt="Photo">
+                                </button>
+                                @endforeach
+                                @foreach($item->optionImages as $optionImage)
+                                <button type="button" class="thumb-btn" style="position:relative;"
+                                        onclick="changeMainImage('{{ Storage::url($optionImage->image_path) }}?v={{ $item->updated_at?->timestamp ?? time() }}', this)">
+                                    <img src="{{ Storage::url($optionImage->image_path) }}?v={{ $item->updated_at?->timestamp ?? time() }}" alt="{{ ucfirst($optionImage->option_type) }}: {{ $optionImage->option_value }}">
+                                    <span style="position:absolute;left:3px;right:3px;bottom:3px;padding:3px 4px;border-radius:6px;background:rgba(17,24,39,.72);color:white;font-size:9px;font-weight:700;text-align:center;">{{ ucfirst($optionImage->option_type) }}: {{ $optionImage->option_type === 'color' ? ($item->colors->firstWhere('id', $optionImage->option_value)?->name ?? $optionImage->option_value) : $optionImage->option_value }}</span>
                                 </button>
                                 @endforeach
                             </div>

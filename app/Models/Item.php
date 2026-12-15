@@ -168,7 +168,7 @@ class Item extends Model
      */
     public static function getItemById($id)
     {
-        return self::with(['type', 'category', 'offerCategory', 'classifications', 'colors', 'sizeLabels', 'photos', 'optionImages'])
+        return self::with(['type', 'category', 'offerCategory', 'classifications', 'colors', 'material', 'size', 'sizeLabels', 'photos', 'optionImages'])
             ->findOrFail($id);
     }
 

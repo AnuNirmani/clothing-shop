@@ -24,8 +24,6 @@ node_modules/
 /database/migrations
 !/database/migrations/
 /database/migrations/*
-!/database/migrations/2026_11_18_000004_add_payment_fields_to_orders_table.php
-!/database/migrations/2026_12_14_000001_create_item_variant_images_table.php
-!/database/migrations/2026_12_14_000002_create_item_option_images_table.php
+
 /database/seeders
 /.vite

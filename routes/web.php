@@ -11,6 +11,7 @@ use App\Http\Controllers\SizeController;
 use App\Http\Controllers\OfferCategoryController;
 use App\Http\Controllers\DashboardController; // ✅ ADD THIS
 use App\Http\Controllers\SiteSettingController;
+use App\Http\Controllers\OrderAdminController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -38,6 +39,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/site-settings/stores', [SiteSettingController::class, 'updateStores'])->name('site-settings.stores.update');
     Route::post('/site-settings/bank-accounts', [SiteSettingController::class, 'updateBankAccounts'])->name('site-settings.bank-accounts.update');
     Route::get('/offered-items', [ItemController::class, 'offeredItems'])->name('offered-items.index');
+    Route::get('/orders', [OrderAdminController::class, 'index'])->name('orders.index');
+    Route::get('/orders/{order}', [OrderAdminController::class, 'show'])->name('orders.show');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
