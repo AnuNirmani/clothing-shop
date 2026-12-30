@@ -57,9 +57,6 @@ const CheckoutPage = () => {
 
     const subtotal = getCartTotal();
     const isFreeDeliveryItem = cartItems.length === 1 && cartItems[0].free_delivery;
-    const baseShipping = (subtotal > 5000 || isFreeDeliveryItem) ? 0 : 450;
-    const shipping = deliveryMethod === 'ship' ? baseShipping : 0;
-    const total = subtotal + shipping;
 
     const formatPrice = (value) => {
         const n = Number(value);
@@ -77,6 +74,10 @@ const CheckoutPage = () => {
     const [address, setAddress] = useState('');
     const [apartment, setApartment] = useState('');
     const [city, setCity] = useState('');
+    const isColomboDelivery = city.trim().toLocaleLowerCase() === 'colombo';
+    const baseShipping = (isColomboDelivery || subtotal > 5000 || isFreeDeliveryItem) ? 0 : 450;
+    const shipping = deliveryMethod === 'ship' ? baseShipping : 0;
+    const total = subtotal + shipping;
     const [postalCode, setPostalCode] = useState('');
     const [phoneWithCode, setPhoneWithCode] = useState('');
     const [saveInfo, setSaveInfo] = useState(false);
@@ -295,7 +296,7 @@ const CheckoutPage = () => {
         if (!lastName.trim()) newErrors.lastName = 'Last name is required';
         if (!address.trim()) newErrors.address = 'Address is required';
         if (!apartment.trim()) newErrors.apartment = 'Apartment/Suite is required';
-        if (!city.trim()) newErrors.city = 'City is required';
+        if (!city.trim()) newErrors.city = 'City is required (Put your District)';
         if (!postalCode.trim()) newErrors.postalCode = 'Postal code is required';
         if (!phoneWithCode.trim()) newErrors.phone = 'Phone number is required';
 
@@ -1165,7 +1166,7 @@ const CheckoutPage = () => {
 
                                     <div style={{ display: 'flex', gap: '12px' }}>
                                         <div style={{ flex: 1 }} data-error={!!errors.city}>
-                                            <input id="city" className={`co-input ${errors.city ? 'error' : ''}`} type="text" placeholder="City" value={city}
+                                            <input id="city" className={`co-input ${errors.city ? 'error' : ''}`} type="text" placeholder="City (Put your District)" value={city}
                                                 onChange={e => { setCity(e.target.value); if (errors.city) setErrors({ ...errors, city: null }); }} required />
                                             {errors.city && <span className="error-text">{errors.city}</span>}
                                         </div>
@@ -1224,7 +1225,7 @@ const CheckoutPage = () => {
                                         <div className="radio-dot checked" />
                                         <div>
                                             <span style={{ fontSize: '14px', fontWeight: 500, color: '#374151', display: 'block' }}>
-                                                {deliveryMethod === 'pickup' ? 'Store Pickup' : (shipping === 0 ? 'Free Delivery (3–5 days)' : 'Standard Delivery (3–5 days)')}
+                                                {deliveryMethod === 'pickup' ? 'Store Pickup' : (isColomboDelivery ? 'Free Delivery in Colombo' : (shipping === 0 ? 'Free Delivery (3–5 days)' : 'Standard Delivery (3–5 days)'))}
                                             </span>
                                             {deliveryMethod === 'pickup' && selectedStore && (
                                                 <span style={{ fontSize: '12px', color: '#6b7280', marginTop: '4px', display: 'block' }}>

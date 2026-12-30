@@ -94,7 +94,8 @@ class OrderController extends Controller
 
             $subtotal = round($orderItems->sum('line_total'), 2);
             $isFreeDeliveryItem = $orderItems->count() === 1 && $orderItems->first()['free_delivery'];
-            $baseShipping = ($subtotal > 5000 || $isFreeDeliveryItem) ? 0 : 450;
+            $isColomboDelivery = strtolower(trim($validated['city'])) === 'colombo';
+            $baseShipping = ($isColomboDelivery || $subtotal > 5000 || $isFreeDeliveryItem) ? 0 : 450;
             $shippingCost = $validated['delivery_method'] === 'ship' ? $baseShipping : 0;
             $paymentMethod = $validated['payment_method'];
 
