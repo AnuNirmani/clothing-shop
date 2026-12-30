@@ -145,7 +145,7 @@
         .field-label .req { color: #f472b6; margin-left: 2px; }
 
         /* ── Size radio pills ── */
-        .size-pill input[type="radio"] { display: none; }
+        .size-pill input[type="checkbox"] { display: none; }
         .size-pill .pill-body {
             padding: 8px 20px;
             border-radius: 10px;
@@ -547,11 +547,11 @@
                                 {{-- Size --}}
                                 <div style="grid-column:1/-1;">
                                     <label class="field-label">Size</label>
-                                    @php $fixedSizes = ['S','M','L','XL','XXL']; $selLabel = old('size_label',''); @endphp
+                                    @php $fixedSizes = ['S','M','L','XL','XXL']; $selectedLabels = old('size_labels', []); @endphp
                                     <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
                                         @foreach($fixedSizes as $sz)
                                         <label class="size-pill">
-                                            <input type="radio" name="size_label" value="{{ $sz }}" {{ $selLabel===$sz?'checked':'' }}>
+                                            <input type="checkbox" name="size_labels[]" value="{{ $sz }}" {{ in_array($sz, $selectedLabels, true)?'checked':'' }}>
                                             <div class="pill-body">{{ $sz }}</div>
                                         </label>
                                         @endforeach
@@ -563,6 +563,7 @@
                                         <option value="{{ $size->id }}" {{ old('size_id')==$size->id?'selected':'' }}>{{ $size->name }}</option>
                                         @endforeach
                                     </select>
+                                    <div id="variant-image-fields" style="margin-top:16px;"></div>
                                 </div>
 
                             </div>
@@ -989,6 +990,7 @@
                     this.style.background = '';
                 }
                 updateColorsUI();
+                renderVariantImageFields();
             });
         });
 
@@ -1025,10 +1027,39 @@
                     }
                 });
                 updateColorsUI();
+                renderVariantImageFields();
             });
         }
 
         /* ── Gift card toggle ── */
+        const savedOptionImages = [];
+        function renderVariantImageFields() {
+            const container = document.getElementById('variant-image-fields');
+            const sizes = [...document.querySelectorAll('input[name="size_labels[]"]:checked')].map(input => input.value);
+            const sizeSelect = document.getElementById('sizeDropdown');
+            if (sizeSelect.value) sizes.push(sizeSelect.options[sizeSelect.selectedIndex].text.trim());
+            const uniqueSizes = [...new Set(sizes)];
+            container.innerHTML = '<p class="field-label">Separate images for colors and sizes (optional)</p>';
+            const addUpload = (title, fieldName) => {
+                const row = document.createElement('label');
+                row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #eadcf2;border-radius:10px;margin-top:8px;font-size:12px;';
+                const label = document.createElement('span');
+                label.style.cssText = 'min-width:110px;font-weight:600';
+                label.textContent = title;
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.name = fieldName;
+                input.accept = 'image/png,image/jpeg,image/webp';
+                input.style.fontSize = '12px';
+                row.append(label, input);
+                container.appendChild(row);
+            };
+            selectedColors.forEach(color => addUpload(`${color.name} image`, `color_images[${color.id}]`));
+            uniqueSizes.forEach(size => addUpload(`${size} image`, `size_images[${encodeURIComponent(size)}]`));
+        }
+        document.querySelectorAll('input[name="size_labels[]"], #sizeDropdown').forEach(input => input.addEventListener('change', renderVariantImageFields));
+        renderVariantImageFields();
+
         function toggleGiftCardValidity() {
             const sec  = document.getElementById('gift_card_validity_section');
             const inp  = document.getElementById('gift_card_validity_months');
